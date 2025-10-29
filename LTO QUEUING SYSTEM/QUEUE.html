@@ -1,0 +1,1321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LTO Staff Queue Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for staff view */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; 
+            min-height: 100vh;
+        }
+        .lto-blue { background-color: #0d47a1; }
+        .lto-text-blue { color: #0d47a1; }
+
+        /* Status classes from the JS, mirrored here for consistency */
+        .status-InitialSubmission { border-color: #f87171; } 
+        .status-Processing { border-color: #fbbf24; } 
+        .status-WaitingforCashier { border-color: #818cf8; } 
+        .status-Payment { border-color: #20b2aa; } 
+        .status-WaitingforRelease { border-color: #4682b4; } 
+        .status-Done { border-color: #34d399; } 
+        .status-ExamHold-Biometrics { border-color: #fcd34d; background-color: #fffbeb; }
+
+
+        .queue-grid {
+             display: grid;
+             gap: 1rem;
+             /* Use CSS Grid Variables to ensure columns fill space */
+             grid-template-columns: var(--grid-columns, repeat(6, 1fr));
+        }
+        /* Default to 2 columns on small screens, ensuring full width */
+        @media (max-width: 1023px) {
+             .queue-grid {
+                 grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); 
+             }
+             .queue-grid > div {
+                flex: 1 1 100%; /* Make sure each column takes full width on small screens */
+             }
+        }
+        
+        /* Style for the small mic button */
+        .mic-button {
+             background-color: #e53e3e; /* Red */
+             color: white;
+             border-radius: 9999px; /* Circle */
+             width: 32px;
+             height: 32px;
+             display: flex;
+             align-items: center;
+             justify-content: center;
+             font-size: 14px;
+             font-weight: bold;
+             transition: all 0.15s;
+        }
+        .mic-button:hover {
+             background-color: #c53030;
+             transform: scale(1.1);
+        }
+        /* New custom style for the form toggle link */
+        .form-link {
+            cursor: pointer;
+            color: #0d47a1; /* LTO Blue */
+            font-weight: 600;
+        }
+        /* Style for the password toggle container */
+        .password-container {
+            position: relative;
+            margin-bottom: 1.5rem; /* Equivalent to mb-6 for input */
+        }
+        .password-container input {
+            padding-right: 3rem !important; /* Make space for the icon */
+        }
+        .password-toggle {
+            position: absolute;
+            top: 50%;
+            right: 12px;
+            transform: translateY(-50%);
+            cursor: pointer;
+            color: #9ca3af; /* Gray-400 */
+            transition: color 0.15s;
+            padding: 4px; /* clickable area */
+        }
+        .password-toggle:hover {
+            color: #4b5563; /* Gray-700 */
+        }
+        /* Style for selected application type chips */
+        .app-chip {
+            background-color: #3b82f6;
+            color: white;
+            padding: 0.25rem 0.6rem;
+            border-radius: 9999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            margin-right: 0.5rem;
+            margin-bottom: 0.5rem;
+        }
+        .chip-remove {
+            margin-left: 0.4rem;
+            cursor: pointer;
+            font-weight: 700;
+            font-size: 0.75rem;
+            line-height: 1;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="login-container" class="fixed inset-0 flex items-center justify-center bg-gray-100 z-50">
+        
+        <div id="login-form-panel" class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-sm">
+            <h2 class="text-3xl font-bold mb-6 text-center lto-text-blue">Staff Login</h2>
+            <p id="login-error" class="text-red-600 text-sm mb-4 hidden"></p>
+            <input type="email" id="staff-email-login" placeholder="Staff Email" class="w-full p-3 mb-4 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+            
+            <div class="password-container">
+                <input type="password" id="staff-password-login" placeholder="Password" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                <button type="button" class="password-toggle" id="toggle-login-pass" onclick="togglePasswordVisibility('staff-password-login', 'toggle-login-pass')">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.173a1.012 1.012 0 0 1 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.173Z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                    </svg>
+                </button>
+            </div>
+
+            <button onclick="staffLogin()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition duration-150 shadow-md">
+                Log In
+            </button>
+            <p class="text-xs text-center text-gray-500 mt-4">
+                Don't have an account? <span onclick="toggleForm('register')" class="form-link">Register</span>
+                <br>
+                <span onclick="toggleForm('reset')" class="form-link text-xs mt-1 block">Forgot Password?</span>
+            </p>
+        </div>
+
+        <div id="register-form-panel" class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-sm hidden">
+            <h2 class="text-3xl font-bold mb-6 text-center lto-text-blue">Staff Register</h2>
+            <p id="register-error" class="text-red-600 text-sm mb-4 hidden"></p>
+            <input type="email" id="staff-email-register" placeholder="Staff Email" class="w-full p-3 mb-4 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+            
+            <div class="password-container">
+                <input type="password" id="staff-password-register" placeholder="Password (min 6 chars)" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                <button type="button" class="password-toggle" id="toggle-register-pass" onclick="togglePasswordVisibility('staff-password-register', 'toggle-register-pass')">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.173a1.012 1.012 0 0 1 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.173Z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                    </svg>
+                </button>
+            </div>
+
+            <button onclick="staffRegister()" class="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-3 rounded-lg transition duration-150 shadow-md">
+                Create Account
+            </button>
+            <p class="text-xs text-center text-gray-500 mt-4">
+                Already registered? <span onclick="toggleForm('login')" class="form-link">Log In</span>
+            </p>
+        </div>
+
+        <div id="reset-form-panel" class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-sm hidden">
+            <h2 class="text-3xl font-bold mb-6 text-center lto-text-blue">Reset Password</h2>
+            <p id="reset-message" class="text-sm mb-4"></p>
+            <input type="email" id="staff-email-reset" placeholder="Enter Staff Email" class="w-full p-3 mb-6 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+            <button onclick="resetPassword()" class="w-full bg-yellow-600 hover:bg-yellow-700 text-white font-semibold py-3 rounded-lg transition duration-150 shadow-md">
+                Send Reset Email
+            </button>
+            <p class="text-xs text-center text-gray-500 mt-4">
+                <span onclick="toggleForm('login')" class="form-link">Back to Login</span>
+            </p>
+        </div>
+
+    </div>
+
+    <div id="main-app-content" class="hidden">
+        <header class="bg-[#2c3e50] shadow-2xl">
+            <div class="max-w-7xl mx-auto py-4 px-4 sm:px-6 lg:px-8 flex justify-between items-center">
+                <h1 class="text-3xl font-extrabold text-white tracking-wider">STAFF: LTO Queue Flow</h1>
+                <div class="flex items-center space-x-4 text-white text-sm">
+                    <p>Status: <span id="auth-status" class="font-semibold text-green-300">Connecting...</span></p>
+                    <p id="user-info-panel" class="font-mono text-xs opacity-75"></p>
+                    <button onclick="staffLogout()" class="bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-4 rounded-full transition duration-200 shadow-lg">
+                        Logout
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+            
+            <div class="bg-white p-6 mb-8 rounded-xl shadow-2xl border-l-8 border-yellow-500">
+                <h2 class="text-2xl font-bold mb-4 text-yellow-700">Ticket Issuance Terminal</h2>
+                
+                <div class="flex flex-col gap-4">
+                    <div class="flex flex-wrap gap-4 items-center">
+                        <input type="text" id="custom-queue-number-input" placeholder="Custom # (e.g., L-099)" class="p-3 border border-gray-300 rounded-lg w-40 focus:ring-red-500 focus:border-red-500 shadow-inner">
+                        
+                        <select id="service-type-input" required onchange="autoFillQueuePrefix()" class="p-3 border border-gray-300 rounded-lg flex-grow min-w-[180px] focus:ring-yellow-500 focus:border-yellow-500 shadow-inner bg-white">
+                            <option value="" disabled selected>Select Primary Service...</option>
+                            <option value="Licensing">Licensing</option>
+                            <option value="Student Permit">Student Permit</option>
+                            <option value="EXAM">EXAM</option>
+                        </select>
+                        
+                        <input type="text" id="customer-name-input" placeholder="Customer Name (REQUIRED)" class="p-3 border border-gray-300 rounded-lg flex-grow min-w-[200px] focus:ring-yellow-500 focus:border-yellow-500 shadow-inner">
+                        
+                        <button onclick="addNewTicket()" class="bg-yellow-600 hover:bg-yellow-700 text-white font-black py-3 px-6 rounded-xl transition duration-200 shadow-xl transform hover:scale-[1.01] whitespace-nowrap">
+                            🎟️ Issue New Queue Ticket
+                        </button>
+                    </div>
+                    
+                    <div class="border-t pt-4 mt-2">
+                        <p class="text-sm font-semibold text-gray-700 mb-2">Application Types (Multiple allowed):</p>
+                        <div class="flex flex-wrap gap-2 items-center">
+                            
+                            <select id="application-type-select" class="p-3 border border-gray-300 rounded-lg min-w-[250px] focus:ring-blue-500 focus:border-blue-500 shadow-inner bg-white">
+                                <option value="" disabled selected>Select Application Type...</option>
+                                <optgroup label="New & Classification">
+                                    <option value="New">New</option>
+                                    <option value="Conversion of Foreign License">Conversion of Foreign License</option>
+                                    <option value="Change of Driver's License Classification">Change of License Classification</option>
+                                </optgroup>
+                                <optgroup label="Renewal & Revision">
+                                    <option value="Renewal">Renewal</option>
+                                    <option value="Revision of Records">Revision of Records</option>
+                                    <option value="Renewal w/ Foreign License">Renewal w/ Foreign License</option>
+                                </optgroup>
+                                <optgroup label="Changes">
+                                    <option value="Additional Code or Category">Additional Code or Category</option>
+                                    <option value="Dropping of Category/Conditions">Dropping of Category/Conditions</option>
+                                    <option value="Change of Clutch Type">Change of Clutch Type</option>
+                                    <option value="Enhancement of Driver's License">Enhancement of Driver's License</option>
+                                </optgroup>
+                                <optgroup label="Other">
+                                    <option value="Duplicate">Duplicate</option>
+                                    <option value="Overseas Filipino Worker License Renewal">Overseas Filipino Worker License Renewal</option>
+                                </optgroup>
+                            </select>
+                            
+                            <button onclick="addApplicationType()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-lg transition duration-150 shadow-md whitespace-nowrap">
+                                + Add Type
+                            </button>
+                        </div>
+                        
+                        <div id="selected-applications-display" class="mt-3 flex flex-wrap min-h-[2rem] border border-dashed p-2 rounded-lg bg-gray-50">
+                            <span class="text-sm text-gray-500 italic">No application types selected.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <p class="text-sm text-gray-500 mt-3">Enter details, or use the **Custom #** field for special/re-issued tickets.</p>
+            </div>
+            
+            <div class="bg-white p-4 mb-6 rounded-xl shadow-md border-l-4 border-indigo-500 flex flex-wrap items-center space-x-4">
+                <h3 class="text-lg font-bold text-gray-700 whitespace-nowrap mb-2 md:mb-0">Filter & View:</h3>
+                
+                <select id="status-filter-select" onchange="applyFilter()" class="p-2 border border-gray-300 rounded-lg flex-grow bg-white text-sm min-w-[200px] mb-2 md:mb-0">
+                    <option value="All">All Active Stages</option>
+                    <option value="Cashier & Payment">Cashier (Wait & In Progress)</option>
+                    <option value="Cashier & Release">Cashier & Release (3, 4, 5)</option>
+                    <option value="Waiting for Cashier">3. Waiting for Cashier ONLY</option>
+                    <option value="Waiting for Release">5. Waiting for Release ONLY</option>
+                    <option value="Exam Hold (Biometrics)">📌 Exam Hold (Biometrics) ONLY</option>
+                    <option value="Processing">1/2. Initial & Processing</option>
+                    <option value="Done">6. Done/Archived</option>
+                </select>
+                
+                <select id="display-limit-select" onchange="applyFilter()" class="p-2 border border-gray-300 rounded-lg bg-white text-sm w-full md:w-auto">
+                    <option value="10">Show 10 per Queue</option>
+                    <option value="25">Show 25 per Queue</option>
+                    <option value="50">Show 50 per Queue</option>
+                    <option value="999">Show All</option>
+                </select>
+            </div>
+            <div class="bg-yellow-50 p-6 mb-8 rounded-xl shadow-2xl border-l-8 border-yellow-600">
+                <h2 class="text-2xl font-bold mb-4 text-yellow-700">📌 On Hold: Exam Results Check</h2>
+                <p class="text-sm text-gray-500 mb-4">Tickets requiring Biometrics/Exam are held here until results are confirmed and they can return to the payment flow.</p>
+                <div id="col-Exam Hold (Biometrics)" class="flex flex-wrap gap-4 min-h-[50px] p-2">
+                    <div class="w-full text-center text-gray-400 italic mt-4">No items on Exam Hold.</div>
+                </div>
+            </div>
+            <h3 class="text-2xl font-bold mt-10 mb-5 text-gray-800 border-b pb-2">Active Document Flow Stages</h3>
+            
+            <div class="queue-grid" id="queue-display">
+                
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-red-500" data-status="Initial Submission">
+                    <h2 class="text-lg font-bold mb-3 text-red-600">1. Initial Submit</h2>
+                    <div id="col-Initial Submission" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-orange-500" data-status="Processing">
+                    <h2 class="text-lg font-bold mb-3 text-orange-600">2. Processing (7/8)</h2>
+                    <div id="col-Processing" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-indigo-500" data-status="Waiting for Cashier">
+                    <h2 class="text-lg font-bold mb-3 text-indigo-600">3. Wait for Cashier</h2>
+                    <div id="col-Waiting for Cashier" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+                
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-[#20b2aa]" data-status="Payment">
+                    <h2 class="text-lg font-bold mb-3 text-[#20b2aa]">4. Payment (In Progress)</h2>
+                    <div id="col-Payment" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-[#4682b4]" data-status="Waiting for Release">
+                    <h2 class="text-lg font-bold mb-3 text-[#4682b4]">5. Wait for Release</h2>
+                    <div id="col-Waiting for Release" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+
+                <div class="bg-gray-50 rounded-xl shadow-2xl p-4 border-t-8 border-green-500" data-status="Done">
+                    <h2 class="text-lg font-bold mb-3 text-green-600">6. Done/Archived</h2>
+                    <div id="col-Done" class="space-y-3 min-h-[100px] text-center text-gray-400 italic">No items.</div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+
+    <script type="module">
+        // =========================================================
+        // SCRIPT: index.html (Staff App) - MULTI-APPLICATION TYPE IMPLEMENTED
+        // =========================================================
+
+        // Import the configuration file
+        import { firebaseConfig, appId } from './firebase-config.js'; 
+
+        // Import Firebase functions
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, query, onSnapshot, orderBy, addDoc, doc, updateDoc, deleteDoc, getDocs, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        let db, auth;
+        let currentUserId = null;
+        const COLLECTION_NAME = 'ltoQueue';
+        let preferredVoice = null; 
+        
+        let currentFilter = 'All'; 
+        let displayLimit = 10; 
+        // ⭐ NEW: Array to hold selected application types
+        let selectedApplicationTypes = [];
+
+
+        // --- TTS Voice Initialization (Runs once) ---
+        function initializeSpeechSynthesis() {
+            const synth = window.speechSynthesis;
+            const voices = synth.getVoices();
+            
+            preferredVoice = voices.find(voice => voice.name.includes('Google') && voice.lang.includes('en-US')) ||
+                             voices.find(voice => voice.name.includes('Zira') || voice.name.includes('David')) ||
+                             voices[0];
+        }
+        window.speechSynthesis.onvoiceschanged = initializeSpeechSynthesis;
+
+
+        // --- Utility Functions ---
+
+        function getStatusClass(status) {
+            switch (status) {
+                case 'Initial Submission': return 'bg-red-50 text-red-800 border-red-500 status-InitialSubmission';
+                case 'Processing': return 'bg-orange-50 text-orange-800 border-orange-500 status-Processing';
+                case 'Waiting for Cashier': return 'bg-indigo-50 text-indigo-800 border-indigo-500 status-WaitingforCashier';
+                case 'Payment': return 'bg-teal-50 text-teal-800 border-[#20b2aa] status-Payment';
+                case 'Waiting for Release': return 'bg-blue-50 text-blue-800 border-[#4682b4] status-WaitingforRelease';
+                case 'Done': return 'bg-green-50 text-green-800 border-green-500 status-Done';
+                case 'Exam Hold (Biometrics)': return 'status-ExamHold-Biometrics text-yellow-900 border-yellow-500'; 
+                default: return 'bg-gray-50 text-gray-800 border-gray-400';
+            }
+        }
+
+        function initFirebase() {
+            if (!firebaseConfig.apiKey) {
+                console.error("FIREBASE ERROR: apiKey is missing. Cannot initialize Firebase.");
+                document.getElementById('auth-status').textContent = 'CONFIG MISSING';
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUserId = user.uid;
+                        
+                        document.getElementById('login-container').classList.add('hidden');
+                        document.getElementById('main-app-content').classList.remove('hidden');
+
+                        const statusText = user.email ? `Logged In: ${user.email}` : 'Connected (Anonymous)';
+                        
+                        document.getElementById('auth-status').textContent = statusText;
+                        document.getElementById('user-info-panel').innerHTML = `<p>User ID: <span class="font-mono text-xs opacity-75">${currentUserId.substring(0, 5)}...</span></p>`;
+                        
+                        listenForQueueUpdates();
+                        
+                        const serviceInput = document.getElementById('service-type-input');
+                        if (serviceInput) serviceInput.addEventListener('change', autoFillQueuePrefix);
+                        initializeSpeechSynthesis(); 
+                    } else {
+                        currentUserId = null;
+                        document.getElementById('login-container').classList.remove('hidden');
+                        document.getElementById('main-app-content').classList.add('hidden');
+                        document.getElementById('auth-status').textContent = 'Signed Out';
+                        const serviceInput = document.getElementById('service-type-input');
+                        if (serviceInput) serviceInput.removeEventListener('change', autoFillQueuePrefix);
+                        toggleForm('login');
+                    }
+                });
+
+            } catch (error) {
+                console.error("Firebase initialization failed in try/catch:", error);
+                document.getElementById('auth-status').textContent = 'INIT FAIL';
+            }
+        }
+
+        // --- PASSWORD TOGGLE --- (Code remains the same)
+        window.togglePasswordVisibility = function(fieldId, iconId) {
+            const passwordField = document.getElementById(fieldId);
+            const toggleIcon = document.getElementById(iconId);
+            
+            if (passwordField.type === 'password') {
+                passwordField.type = 'text';
+                toggleIcon.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5">
+                                          <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.165 10.065 7.173a1.012 1.012 0 0 1 0 .639C20.577 16.49 16.64 19.5 12 19.5c-1.287 0-2.527-.22-3.71-.676M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z" />
+                                          <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.344a1.03 1.03 0 0 1-1.291-1.291M14.187 8.656a1.03 1.03 0 0 1 1.291 1.291M21 21l-9-9" />
+                                       </svg>`;
+            } else {
+                passwordField.type = 'password';
+                toggleIcon.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5">
+                                          <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.173a1.012 1.012 0 0 1 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.173Z" />
+                                          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                                       </svg>`;
+            }
+        }
+        // --- END PASSWORD TOGGLE ---
+
+
+        // --- FORM TOGGLE --- (Code remains the same)
+        window.toggleForm = function(formType) {
+            document.getElementById('login-form-panel').classList.add('hidden');
+            document.getElementById('register-form-panel').classList.add('hidden');
+            document.getElementById('reset-form-panel').classList.add('hidden');
+            
+            document.getElementById('login-error').classList.add('hidden');
+            document.getElementById('register-error').classList.add('hidden');
+            document.getElementById('reset-message').textContent = '';
+            document.getElementById('reset-message').className = 'text-sm mb-4';
+
+            if (formType === 'register') {
+                document.getElementById('register-form-panel').classList.remove('hidden');
+            } else if (formType === 'reset') {
+                document.getElementById('reset-form-panel').classList.remove('hidden');
+            } else {
+                document.getElementById('login-form-panel').classList.remove('hidden');
+            }
+        }
+
+        // --- AUTHENTICATION --- (Code remains the same)
+        window.staffLogin = async function() {
+            const email = document.getElementById('staff-email-login').value;
+            const password = document.getElementById('staff-password-login').value;
+            const errorDisplay = document.getElementById('login-error');
+            
+            errorDisplay.classList.add('hidden');
+            errorDisplay.textContent = '';
+            
+            if (!email || !password) {
+                errorDisplay.textContent = 'Please enter both email and password.';
+                errorDisplay.classList.remove('hidden');
+                return;
+            }
+
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+            } catch (error) {
+                let message = 'Login failed. Please check your credentials.';
+                if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password') {
+                    message = 'Invalid email or password.';
+                } else if (error.code === 'auth/invalid-email') {
+                    message = 'Invalid email format.';
+                }
+                errorDisplay.textContent = message;
+                errorDisplay.classList.remove('hidden');
+            }
+        }
+
+        window.staffRegister = async function() {
+            const email = document.getElementById('staff-email-register').value;
+            const password = document.getElementById('staff-password-register').value;
+            const errorDisplay = document.getElementById('register-error');
+
+            errorDisplay.classList.add('hidden');
+            errorDisplay.textContent = '';
+
+            if (!email || !password) {
+                errorDisplay.textContent = 'Please enter both email and password.';
+                errorDisplay.classList.remove('hidden');
+                return;
+            }
+
+            try {
+                await createUserWithEmailAndPassword(auth, email, password);
+                document.getElementById('staff-email-login').value = email;
+                document.getElementById('staff-password-login').value = password;
+                toggleForm('login');
+            } catch (error) {
+                let message = 'Registration failed. Please try again.';
+                if (error.code === 'auth/email-already-in-use') {
+                    message = 'This email is already registered.';
+                } else if (error.code === 'auth/weak-password') {
+                    message = 'Password must be at least 6 characters long.';
+                } else if (error.code === 'auth/invalid-email') {
+                    message = 'Invalid email format.';
+                }
+                errorDisplay.textContent = message;
+                errorDisplay.classList.remove('hidden');
+            }
+        }
+
+        window.resetPassword = async function() {
+            const email = document.getElementById('staff-email-reset').value;
+            const messageDisplay = document.getElementById('reset-message');
+
+            messageDisplay.textContent = '';
+            messageDisplay.className = 'text-sm mb-4';
+
+            if (!email) {
+                messageDisplay.textContent = 'Please enter your email address.';
+                messageDisplay.classList.add('text-red-600');
+                return;
+            }
+
+            try {
+                await sendPasswordResetEmail(auth, email);
+                messageDisplay.textContent = `A password reset link has been sent to ${email}. Check your inbox.`;
+                messageDisplay.classList.add('text-green-600');
+            } catch (error) {
+                let message = 'Failed to send reset email. Please ensure the email is correct.';
+                if (error.code === 'auth/user-not-found') {
+                    message = 'No user found with that email address.';
+                } else if (error.code === 'auth/invalid-email') {
+                    message = 'Invalid email format.';
+                }
+                errorDisplay.textContent = message;
+                errorDisplay.classList.add('text-red-600');
+            }
+        }
+        
+        window.staffLogout = async function() {
+            try {
+                await signOut(auth);
+            } catch (error) {
+                console.error("Logout failed:", error);
+            }
+        }
+
+        // --- MULTI-APPLICATION TYPE LOGIC ---
+
+        window.addApplicationType = function() {
+            const selectElement = document.getElementById('application-type-select');
+            const displayDiv = document.getElementById('selected-applications-display');
+            const newType = selectElement.value;
+            const newTypeText = selectElement.options[selectElement.selectedIndex].text;
+
+            if (!newType) return;
+            
+            // Prevent duplicates
+            if (selectedApplicationTypes.some(app => app.value === newType)) return;
+
+            // Remove the "No selected" text if present
+            if (displayDiv.querySelector('.text-gray-500')) {
+                displayDiv.innerHTML = '';
+            }
+
+            const appObject = { value: newType, text: newTypeText };
+            selectedApplicationTypes.push(appObject);
+
+            const chip = document.createElement('span');
+            chip.className = 'app-chip';
+            chip.setAttribute('data-value', newType);
+            chip.innerHTML = `${newTypeText} <span class="chip-remove" onclick="removeApplicationType(this)">&times;</span>`;
+
+            displayDiv.appendChild(chip);
+            
+            // Reset selector
+            selectElement.selectedIndex = 0;
+        }
+
+        window.removeApplicationType = function(chipElement) {
+            const chip = chipElement.parentNode;
+            const valueToRemove = chip.getAttribute('data-value');
+
+            selectedApplicationTypes = selectedApplicationTypes.filter(app => app.value !== valueToRemove);
+            chip.remove();
+
+            // If no items left, put the default text back
+            const displayDiv = document.getElementById('selected-applications-display');
+            if (selectedApplicationTypes.length === 0) {
+                displayDiv.innerHTML = '<span class="text-sm text-gray-500 italic">No application types selected.</span>';
+            }
+        }
+        
+        // --- FILTER LOGIC ---
+
+        // Function to handle dynamic filtering and layout
+        window.applyFilter = function() {
+            const statusSelect = document.getElementById('status-filter-select');
+            const limitSelect = document.getElementById('display-limit-select');
+            const queueGrid = document.getElementById('queue-display');
+            
+            currentFilter = statusSelect.value;
+            displayLimit = parseInt(limitSelect.value);
+
+            listenForQueueUpdates(); // Re-run the listener with the new filters
+            
+            const columnsToDisplay = [];
+            const allStatuses = ['Initial Submission', 'Processing', 'Waiting for Cashier', 'Payment', 'Waiting for Release', 'Done'];
+            
+            // Determine which columns should be visible
+            if (currentFilter === 'All') {
+                columnsToDisplay.push(...allStatuses);
+            } else if (currentFilter === 'Cashier & Payment') {
+                columnsToDisplay.push('Waiting for Cashier', 'Payment');
+            } else if (currentFilter === 'Cashier & Release') {
+                columnsToDisplay.push('Waiting for Cashier', 'Payment', 'Waiting for Release');
+            } else if (currentFilter === 'Processing') {
+                 columnsToDisplay.push('Initial Submission', 'Processing');
+            } else {
+                columnsToDisplay.push(currentFilter);
+            }
+            
+            // --- 1. SET COLUMN VISIBILITY AND LAYOUT ---
+            let visibleCount = 0;
+            const queueColumns = document.querySelectorAll('.queue-grid > div[data-status]');
+            
+            queueColumns.forEach(col => {
+                const status = col.getAttribute('data-status');
+                
+                if (columnsToDisplay.includes(status)) {
+                    col.classList.remove('hidden');
+                    visibleCount++;
+                } else {
+                    col.classList.add('hidden');
+                }
+            });
+            
+            // --- 2. DYNAMICALLY ADJUST GRID LAYOUT ---
+            let gridColumnsValue = 'repeat(6, 1fr)'; // Default wide layout
+            if (visibleCount > 0 && visibleCount <= 6) {
+                // Ensure columns are equally sized based on the visible count
+                gridColumnsValue = `repeat(${visibleCount}, 1fr)`; 
+            }
+
+            // Apply CSS Grid Variable to control column count (for desktop views)
+            if (window.innerWidth >= 1024) {
+                 queueGrid.style.setProperty('--grid-columns', gridColumnsValue);
+            } else {
+                 queueGrid.style.removeProperty('--grid-columns'); // Let media query handle mobile/tablet
+            }
+
+
+            // --- 3. HANDLE EXAM HOLD PANEL VISIBILITY ---
+            const examHoldPanel = document.querySelector('.bg-yellow-50');
+            if (examHoldPanel) {
+                if (currentFilter === 'All' || currentFilter === 'Exam Hold (Biometrics)') {
+                    examHoldPanel.classList.remove('hidden');
+                } else {
+                    examHoldPanel.classList.add('hidden');
+                }
+            }
+        }
+
+
+        // --- QUEUE FLOW MANAGEMENT ---
+        function getNextStatus(currentStatus) {
+            switch (currentStatus) {
+                case 'Initial Submission': 
+                    return { next: 'Processing', window: 'Window 7/8', calledWindow: null };
+                case 'Processing': 
+                    return { next: 'Waiting for Cashier', window: 'Cashier', calledWindow: null };
+                case 'ProcessingToCashier': 
+                    return { next: 'Payment', window: 'Cashier', calledWindow: null };
+                case 'PaymentToRelease': 
+                    return { next: 'Waiting for Release', window: 'Window 9/10', calledWindow: null };
+                case 'Waiting for Release': 
+                     return { next: 'Done', window: 'Archived', calledWindow: null }; 
+                default: 
+                    return { next: currentStatus, window: null, calledWindow: null }; 
+            }
+        }
+        
+        // Moves ticket to the 'holding' area
+        window.moveToExamHold = async function(docId) {
+            if (!db) return console.error("System not ready.");
+
+            if (!confirm("Confirm moving ticket to Exam Hold status. They will be taken off the main flow.")) return;
+            
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    status: 'Exam Hold (Biometrics)',
+                    window: 'Waiting for Exam',
+                    timestamp: Date.now(), 
+                    calledWindow: null,
+                    hasTakenExam: true 
+                });
+
+            } catch (error) {
+                console.error("Error moving ticket to Exam Hold:", error);
+            }
+        }
+        
+        // Moves ticket from Exam Hold back to Cashier
+        window.examPassedMoveToCashier = async function(docId) {
+            if (!db) return console.error("System not ready.");
+
+            if (!confirm("Confirm Exam Passed. Move ticket back to Waiting for Cashier?")) return;
+            
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    status: 'Waiting for Cashier', 
+                    window: 'Cashier',
+                    timestamp: Date.now(), 
+                    calledWindow: null 
+                });
+
+            } catch (error) {
+                console.error("Error moving ticket after exam passed:", error);
+            }
+        }
+
+        // Logic for Exam Failed: Send Home (Deletion)
+        window.examFailedSendHome = async function(docId) {
+            if (!db) return console.error("System not ready.");
+
+            if (!confirm("CONFIRM EXAM FAILED: Are you sure you want to permanently remove this ticket and send the customer home?")) return;
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                await deleteDoc(docRef);
+
+            } catch (error) {
+                console.error("Error deleting failed exam ticket:", error);
+            }
+        }
+
+
+        window.advanceStatus = async function(docId, currentStatus) {
+            if (!db) return console.error("System not ready.");
+            
+            const nextStage = getNextStatus(currentStatus);
+            if (nextStage.next === currentStatus) return;
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    status: nextStage.next,
+                    window: nextStage.window,
+                    timestamp: Date.now(), 
+                    calledWindow: null 
+                });
+
+            } catch (error) {
+                console.error("Error advancing ticket status:", error);
+            }
+        }
+        
+        // --- CALL FUNCTIONS (TTS) ---
+
+        // CALL BY NUMBER (For regular flow)
+        window.callCustomer = async function(docId, windowToCall) {
+            if (!db) return alert("System not ready.");
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    calledWindow: windowToCall, 
+                    timestamp: Date.now() 
+                });
+                
+                const docSnap = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME), where('__name__', '==', docId), limit(1)));
+                if (!docSnap.empty) {
+                    const docData = docSnap.docs[0].data();
+                    const ticketNumber = docData.queueNumber;
+                    
+                    const synth = window.speechSynthesis;
+                    const utterance = new SpeechSynthesisUtterance(`Queue Number ${ticketNumber}. Please report to ${windowToCall}. ${windowToCall}.`);
+                    
+                    utterance.voice = preferredVoice;
+                    utterance.rate = 0.9; 
+                    
+                    synth.speak(utterance);
+                }
+
+            } catch (error) {
+                console.error("Error calling customer:", error);
+            }
+        }
+        
+        // CALL BY NAME (For applicants known to have taken the exam)
+        window.callCustomerByNameForCashier = async function(docId, windowToCall) {
+            if (!db) return alert("System not ready.");
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    calledWindow: windowToCall, 
+                    timestamp: Date.now() 
+                });
+                
+                const docSnap = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME), where('__name__', '==', docId), limit(1)));
+                if (!docSnap.empty) {
+                    const docData = docSnap.docs[0].data();
+                    const rawName = docData.customerName; 
+                    
+                    const nameParts = rawName.split(' ');
+                    const nameForUtterance = nameParts.length > 0 
+                        ? `${nameParts[0].toUpperCase()} ${nameParts.slice(1).join(' ')}`
+                        : rawName.toUpperCase();
+                        
+                    const synth = window.speechSynthesis;
+                    // Calls name for final payment and repeats window
+                    const utterance = new SpeechSynthesisUtterance(`${nameForUtterance}. Please report immediately to ${windowToCall} for final license payment. ${windowToCall}.`);
+                    
+                    utterance.voice = preferredVoice;
+                    utterance.rate = 0.9; 
+                    
+                    synth.speak(utterance);
+                }
+
+            } catch (error) {
+                console.error("Error calling customer by name:", error);
+            }
+        }
+
+
+        // CALL FOR RELEASE (Calls name and reads purpose)
+        window.callCustomerForRelease = async function(docId) {
+            if (!db) return alert("System not ready.");
+
+            const selectWindowElement = document.getElementById(`window-select-${docId}`);
+            const selectPurposeElement = document.getElementById(`purpose-select-${docId}`); 
+
+            const selectedWindow = selectWindowElement ? selectWindowElement.value : 'Window 9'; 
+            const selectedPurpose = selectPurposeElement ? selectPurposeElement.value : 'document release'; 
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                
+                await updateDoc(docRef, {
+                    window: selectedWindow,
+                    calledWindow: selectedWindow, 
+                    timestamp: Date.now() 
+                });
+                
+                const docSnap = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME), where('__name__', '==', docId), limit(1)));
+                if (!docSnap.empty) {
+                    const docData = docSnap.docs[0].data();
+                    const rawName = docData.customerName; 
+                    
+                    const nameParts = rawName.split(' ');
+                    const nameForUtterance = nameParts.length > 0 
+                        ? `${nameParts[0].toUpperCase()} ${nameParts.slice(1).join(' ')}`
+                        : rawName.toUpperCase();
+                        
+                    const synth = window.speechSynthesis;
+                    const utterance = new SpeechSynthesisUtterance(`${nameForUtterance}. Please proceed immediately to ${selectedWindow} for ${selectedPurpose}.`);
+                    
+                    utterance.voice = preferredVoice;
+                    utterance.rate = 0.9; 
+
+                    synth.speak(utterance);
+                }
+
+
+            } catch (error) {
+                console.error("Error calling customer for release:", error);
+            }
+        }
+
+        window.deleteTicket = async function(docId) {
+            if (!db) return console.error("System not ready.");
+
+            if (!confirm("Are you sure you want to permanently remove this ticket?")) return;
+
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME, docId);
+                await deleteDoc(docRef);
+
+            } catch (error) {
+                console.error("Error deleting ticket:", error);
+            }
+        }
+
+        async function getNextQueueNumber(serviceType) {
+            // ⭐ NEW PREFIX LOGIC
+            let prefix;
+            switch (serviceType) {
+                case 'Licensing':
+                    prefix = 'L';
+                    break;
+                case 'Student Permit':
+                    prefix = 'SP'; // Using SP-XXX for clear distinction
+                    break;
+                case 'EXAM':
+                    prefix = 'E';
+                    break;
+                default:
+                    prefix = 'G'; // General fallback
+            }
+
+            try {
+                const currentDocsSnapshot = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME));
+                
+                let maxNum = 0;
+                // Since SP has a 2-letter prefix, we must adjust the split logic slightly if needed, 
+                // but the current number comparison works fine if we filter by prefix.
+                currentDocsSnapshot.forEach(d => {
+                    const data = d.data();
+                    const queueParts = (data.queueNumber || '').split('-');
+                    const currentPrefix = queueParts[0];
+                    const numPart = parseInt(queueParts[1]);
+                    
+                    if (currentPrefix === prefix && !isNaN(numPart)) {
+                        maxNum = Math.max(maxNum, numPart);
+                    }
+                });
+                
+                const nextNum = maxNum + 1;
+                return `${prefix}-${String(nextNum).padStart(3, '0')}`;
+                
+            } catch (error) {
+                console.error("Error getting next queue number:", error);
+                return `${prefix}-001`; 
+            }
+        }
+
+        window.addNewTicket = async function() {
+            if (!db || !currentUserId) return alert("System not ready. Please wait for connection.");
+            
+            const customNumberInput = document.getElementById('custom-queue-number-input');
+            const serviceTypeInput = document.getElementById('service-type-input');
+            const customerNameInput = document.getElementById('customer-name-input');
+            const applicationTypeSelect = document.getElementById('application-type-select');
+
+            const serviceType = serviceTypeInput.value.trim(); 
+            const customerName = customerNameInput.value.trim();
+            const customNumber = customNumberInput.value.trim(); 
+            
+            // ⭐ Use collected application types
+            const applicationTypes = selectedApplicationTypes.map(app => app.text);
+            const applicationTypesValues = selectedApplicationTypes.map(app => app.value);
+
+
+            if (!customerName) {
+                alert("Customer Name is required to issue a ticket.");
+                customerNameInput.focus();
+                return;
+            }
+            if (!customNumber && !serviceType) {
+                alert("Please select a Primary Service or enter a Custom Queue Number.");
+                serviceTypeInput.focus();
+                return;
+            }
+            if (applicationTypes.length === 0) {
+                 alert("Please add at least one Application Type.");
+                 applicationTypeSelect.focus();
+                 return;
+            }
+            
+            let nextQueueNumber;
+            if (customNumber) {
+                // If custom number is used, don't generate next number, just use the custom value.
+                 nextQueueNumber = customNumber.toUpperCase();
+            } else {
+                nextQueueNumber = await getNextQueueNumber(serviceType);
+            }
+            
+            try {
+                const newTicket = {
+                    queueNumber: nextQueueNumber,
+                    serviceType: serviceType, // Primary Service (Licensing, Student Permit, EXAM)
+                    applicationTypes: applicationTypes, // List of detailed types (Renewal, Revision, etc.)
+                    customerName: customerName, 
+                    contactNumber: '', // Removed but kept in schema for completeness if needed later
+                    status: 'Initial Submission',
+                    window: 'Customer Service',
+                    timestamp: Date.now(), 
+                    userId: currentUserId,
+                    calledWindow: null,
+                    hasTakenExam: (serviceType === 'EXAM') // Flag for Exam tickets starting here
+                };
+
+                const queueRef = collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME);
+                await addDoc(queueRef, newTicket);
+                
+                // Clear inputs and selected apps after successful issuance
+                customerNameInput.value = '';
+                customNumberInput.value = ''; 
+                serviceTypeInput.selectedIndex = 0; 
+                selectedApplicationTypes = [];
+                document.getElementById('selected-applications-display').innerHTML = '<span class="text-sm text-gray-500 italic">No application types selected.</span>';
+
+            } catch (error) {
+                console.error("Error adding new ticket:", error);
+            }
+        }
+
+
+        function autoFillQueuePrefix() {
+            const serviceTypeInput = document.getElementById('service-type-input');
+            const customNumberInput = document.getElementById('custom-queue-number-input');
+            
+            const serviceType = serviceTypeInput.value.trim();
+            if (!serviceType) {
+                customNumberInput.value = '';
+                return;
+            }
+
+            // ⭐ New Prefix Logic based on Primary Service Type
+            let prefix;
+            switch (serviceType) {
+                case 'Licensing':
+                    prefix = 'L';
+                    break;
+                case 'Student Permit':
+                    prefix = 'SP';
+                    break;
+                case 'EXAM':
+                    prefix = 'E';
+                    break;
+                default:
+                    prefix = 'G'; 
+            }
+
+            customNumberInput.value = `${prefix}-`;
+            customNumberInput.focus();
+            const len = customNumberInput.value.length;
+            customNumberInput.setSelectionRange(len, len);
+        }
+
+        function createTicketCard(ticket) {
+            const card = document.createElement('div');
+            const statusClass = getStatusClass(ticket.status);
+            const timeAgo = Math.floor((Date.now() - ticket.timestamp) / 60000); 
+
+            card.className = `ticket-card p-3 rounded-xl border-l-4 shadow-md transition-all duration-300 hover:shadow-lg ${statusClass} relative`; 
+            card.setAttribute('data-doc-id', ticket.id);
+
+            let nameLine = `<div class="text-sm font-semibold mt-0.5 truncate">Name: ${ticket.customerName}</div>`;
+            
+            // Display Application Types (Optional: convert array back to string if saving)
+            const appTypesList = (ticket.applicationTypes && ticket.applicationTypes.length > 0) 
+                                ? ticket.applicationTypes.join(', ') : 'N/A';
+
+            let actionContent = '';
+            
+            if (ticket.status === 'Waiting for Cashier') {
+                actionContent = `
+                    <div class="flex flex-col space-y-2 w-full">
+                        <div class="flex justify-between items-center w-full">
+                            <button onclick="advanceStatus('${ticket.id}', 'ProcessingToCashier')" class="text-xs font-semibold text-blue-700 hover:text-blue-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-blue-200">
+                                Move to Payment &rarr;
+                            </button>
+                            ${ticket.hasTakenExam 
+                                ? `<button onclick="callCustomerByNameForCashier('${ticket.id}', 'Cashier')" title="Call ${ticket.customerName} for payment" class="mic-button shadow-md">🎤</button>`
+                                : `<button onclick="callCustomer('${ticket.id}', 'Cashier')" title="Click to call number ${ticket.queueNumber} to Cashier" class="mic-button shadow-md">🎤</button>`
+                            }
+                        </div>
+                        
+                        ${ticket.hasTakenExam 
+                            ? `<button onclick="examFailedSendHome('${ticket.id}')" class="text-xs font-semibold text-red-700 hover:text-red-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-red-200 w-full">
+                                    **Exam Failed: Send Home**
+                                </button>`
+                            : ''
+                        }
+                    </div>
+                   `;
+            } else if (ticket.status === 'Payment') {
+                actionContent = `
+                    <button onclick="advanceStatus('${ticket.id}', 'PaymentToRelease')" class="text-xs font-semibold text-blue-700 hover:text-blue-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-blue-200 w-full">
+                        Mark Payment Complete &rarr;
+                    </button>
+                   `;
+            } else if (ticket.status === 'Waiting for Release') {
+                actionContent = `
+                    <div class="flex flex-col space-y-2 w-full">
+                        <div class="flex justify-between items-center w-full space-x-2">
+                            <select id="window-select-${ticket.id}" class="text-xs p-1 border rounded bg-white w-2/5">
+                                <option value="Window 9">Window 9</option>
+                                <option value="Window 10">Window 10</option>
+                            </select>
+                            <select id="purpose-select-${ticket.id}" class="text-xs p-1 border rounded bg-white flex-grow min-w-[80px]">
+                                <option value="document release">Release</option>
+                                <option value="Biometrics">Biometrics</option>
+                            </select>
+                            <button onclick="callCustomerForRelease('${ticket.id}')" title="Click to call number ${ticket.queueNumber}" class="mic-button shadow-md">
+                                🎤
+                            </button>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button onclick="moveToExamHold('${ticket.id}')" class="text-xs font-semibold text-yellow-700 hover:text-yellow-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-yellow-200 w-1/2">
+                                Exam Needed &rarr;
+                            </button>
+                            <button onclick="advanceStatus('${ticket.id}', 'Waiting for Release')" class="text-xs font-semibold text-green-700 hover:text-green-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-green-200 w-1/2">
+                                Documents Handled &rarr;
+                            </button>
+                        </div>
+                    </div>
+                   `;
+            } else if (ticket.status === 'Initial Submission' || ticket.status === 'Processing') {
+                    actionContent = `
+                        <button onclick="advanceStatus('${ticket.id}', '${ticket.status}')" class="text-xs font-semibold text-blue-700 hover:text-blue-900 transition-colors p-1 rounded-md bg-white hover:bg-gray-100 shadow-sm border border-blue-200 w-full">
+                            Move to Next Step &rarr;
+                        </button>
+                       `;
+            } else if (ticket.status === 'Exam Hold (Biometrics)') { // NEW CARD ACTION
+                    actionContent = `
+                        <button onclick="examPassedMoveToCashier('${ticket.id}')" class="text-xs font-bold text-green-700 hover:text-green-900 transition-colors p-2 rounded-md bg-white hover:bg-gray-100 shadow-md border-2 border-green-300 w-full">
+                            Exam Passed: Go to Cashier &rarr;
+                        </button>
+                    `;
+            } else { // Done/Archived
+                    actionContent = `
+                        <button onclick="deleteTicket('${ticket.id}')" class="text-xs font-semibold text-gray-500 hover:text-gray-700 transition-colors p-1 bg-white rounded-md w-full border border-gray-300">
+                            Archive/Clear
+                        </button>
+                       `;
+            }
+            
+            let callNote = '';
+            if (ticket.calledWindow) {
+                callNote = `<div class="text-xs font-bold text-red-500 mt-1">CALLED: ${ticket.calledWindow.toUpperCase()}</div>`;
+            }
+            
+            const deleteButton = `
+                <button onclick="deleteTicket('${ticket.id}')" title="Permanently remove ticket" 
+                    class="absolute top-1 right-1 text-xs text-red-400 hover:text-red-700 bg-white bg-opacity-70 p-[3px] rounded-full leading-none transition duration-150">
+                    &times;
+                </button>
+            `;
+
+
+            card.innerHTML = `
+                ${deleteButton}
+                <div class="flex justify-between items-center">
+                    <div class="text-2xl font-black">${ticket.queueNumber}</div>
+                    <div class="text-xs font-medium text-gray-500 p-1 bg-white rounded shadow-inner">${ticket.window || 'N/A'}</div>
+                </div>
+                ${nameLine}
+                ${callNote}
+                <div class="text-xs text-gray-600 mt-1 truncate">Primary: ${ticket.serviceType}</div>
+                <div class="text-xs text-gray-600 mt-1 truncate" title="${appTypesList}">Types: ${appTypesList}</div>
+                <div class="text-xs text-gray-400 mt-1">Queued: ${timeAgo} mins ago</div>
+                
+                <div class="mt-3 pt-2 border-t border-dashed border-gray-300 flex items-center justify-between">
+                    ${actionContent}
+                </div>
+            `;
+
+            return card;
+        }
+
+        function renderQueue(tickets) {
+            const statusCols = ['Initial Submission', 'Processing', 'Waiting for Cashier', 'Payment', 'Waiting for Release', 'Done'];
+            
+            statusCols.forEach(status => {
+                const colId = `col-${status}`;
+                const col = document.getElementById(colId);
+                if (col) col.innerHTML = '';
+            });
+            const examHoldCol = document.getElementById('col-Exam Hold (Biometrics)');
+            if (examHoldCol) examHoldCol.innerHTML = '';
+
+
+            tickets.forEach(ticket => {
+                const colId = (ticket.status === 'Exam Hold (Biometrics)') ? 'col-Exam Hold (Biometrics)' : `col-${ticket.status}`;
+                const col = document.getElementById(colId);
+                
+                if (col) {
+                    col.appendChild(createTicketCard(ticket));
+                }
+            });
+            
+            // ⭐ Apply filter and display limit AFTER rendering
+            const filterValue = currentFilter;
+            const columnsToDisplay = [];
+            const allStatuses = ['Initial Submission', 'Processing', 'Waiting for Cashier', 'Payment', 'Waiting for Release', 'Done'];
+            
+            if (filterValue === 'All') {
+                columnsToDisplay.push(...allStatuses);
+            } else if (filterValue === 'Cashier & Payment') {
+                columnsToDisplay.push('Waiting for Cashier', 'Payment');
+            } else if (filterValue === 'Cashier & Release') {
+                columnsToDisplay.push('Waiting for Cashier', 'Payment', 'Waiting for Release');
+            } else if (filterValue === 'Processing') {
+                 columnsToDisplay.push('Initial Submission', 'Processing');
+            } else {
+                columnsToDisplay.push(filterValue);
+            }
+            
+            // 1. Set column visibility
+            const queueColumns = document.querySelectorAll('.queue-grid > div[data-status]');
+            let visibleCount = 0;
+
+            queueColumns.forEach(col => {
+                const status = col.getAttribute('data-status');
+                
+                if (columnsToDisplay.includes(status)) {
+                    col.classList.remove('hidden');
+                    visibleCount++;
+                } else {
+                    col.classList.add('hidden');
+                }
+            });
+            
+            // 2. Dynamic Grid Layout
+            const queueGrid = document.getElementById('queue-display');
+            let gridColumnsValue = 'repeat(6, 1fr)'; 
+            if (visibleCount > 0 && visibleCount <= 6) {
+                gridColumnsValue = `repeat(${visibleCount}, 1fr)`; 
+            }
+            if (window.innerWidth >= 1024) {
+                 queueGrid.style.setProperty('--grid-columns', gridColumnsValue);
+            } else {
+                 queueGrid.style.removeProperty('--grid-columns');
+            }
+
+
+            // 3. Apply Display Limit and Handle Empty States
+            const examHoldPanel = document.querySelector('.bg-yellow-50');
+            const allColContainers = document.querySelectorAll('.queue-grid > div > div, #col-Exam Hold (Biometrics)');
+
+            allColContainers.forEach(colContainer => {
+                const cards = Array.from(colContainer.children).filter(el => el.classList.contains('ticket-card'));
+                
+                cards.forEach((card, index) => {
+                    if (index >= displayLimit) {
+                        card.classList.add('hidden');
+                    } else {
+                        card.classList.remove('hidden');
+                    }
+                });
+
+                // Set 'No items' placeholder
+                if (colContainer.children.length === 0 || cards.length === 0) {
+                    if (colContainer.id === 'col-Exam Hold (Biometrics)') {
+                         colContainer.innerHTML = '<div class="w-full text-center text-gray-400 italic mt-4">No items on Exam Hold.</div>';
+                    } else if (colContainer.id.startsWith('col-')) {
+                         colContainer.innerHTML = '<div class="text-center text-gray-400 italic mt-4">No items.</div>';
+                    }
+                }
+            });
+
+            if (examHoldPanel) {
+                if (filterValue === 'All' || filterValue === 'Exam Hold (Biometrics)') {
+                    examHoldPanel.classList.remove('hidden');
+                } else {
+                    examHoldPanel.classList.add('hidden');
+                }
+            }
+        }
+
+        function listenForQueueUpdates() {
+            if (!db) return;
+
+            const queueRef = collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME);
+            
+            // DYNAMIC QUERY CONSTRUCTION BASED ON FILTER
+            let queryConstraints = [orderBy('timestamp', 'desc')];
+            let statusesToInclude = [];
+            
+            if (currentFilter === 'All') {
+                // Fetch everything
+            } else if (currentFilter === 'Cashier & Payment') {
+                statusesToInclude = ['Waiting for Cashier', 'Payment'];
+            } else if (currentFilter === 'Cashier & Release') {
+                statusesToInclude = ['Waiting for Cashier', 'Payment', 'Waiting for Release'];
+            } else if (currentFilter === 'Processing') {
+                 statusesToInclude = ['Initial Submission', 'Processing'];
+            } else {
+                statusesToInclude = [currentFilter];
+            }
+            
+            if (statusesToInclude.length > 0) {
+                 queryConstraints.push(where('status', 'in', statusesToInclude));
+            }
+            
+            // Apply a global fetch limit if not set to 'Show All'
+            if (displayLimit < 999) {
+                 queryConstraints.push(limit(displayLimit * 6)); 
+            }
+
+
+            const q = query(queueRef, ...queryConstraints);
+            
+            onSnapshot(q, (snapshot) => {
+                const tickets = [];
+                snapshot.forEach(doc => {
+                    tickets.push({ id: doc.id, ...doc.data() }); 
+                });
+                renderQueue(tickets);
+            }, (error) => {
+                console.error("Error listening to queue updates:", error);
+            });
+        }
+
+        initFirebase();
+    </script>
+</body>
+</html>

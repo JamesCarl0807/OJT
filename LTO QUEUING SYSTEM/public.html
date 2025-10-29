@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LTO Queue Status Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        /* Base and Mobile Adjustments */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; 
+            min-height: 100vh;
+        }
+        .lto-blue { background-color: #0d47a1; }
+        .lto-text-blue { color: #0d47a1; }
+        
+        /* Status Step Styling (Existing) */
+        .step-inactive { background-color: #e5e7eb; color: #6b7280; border-color: #d1d5db; }
+        .step-current { 
+            background-color: #dbeafe; 
+            color: #1e40af; 
+            border-color: #3b82f6; 
+            font-weight: 700; 
+            animation: pulse-border 1.5s infinite; 
+            box-shadow: 0 4px 10px rgba(59, 130, 246, 0.2); /* Added shadow for depth */
+        }
+        .step-done { background-color: #d1fae5; color: #065f46; border-color: #10b981; }
+        .step-hold { background-color: #fef3c7; color: #b45309; border-color: #f59e0b; font-weight: 700; }
+        
+        /* Highlight for called tickets */
+        .called-highlight { 
+            border: 4px solid #ef4444; 
+            background-color: #fee2e2 !important; /* Override normal background */
+        }
+
+        /* Mobile-specific readability enhancements */
+        @media (max-width: 640px) {
+            .mobile-title { font-size: 2rem; }
+            .mobile-ticket-number { font-size: 3rem !important; }
+            .mobile-window-info { font-size: 1.5rem !important; }
+            .mobile-status-label { font-size: 1.25rem !important; }
+            .mobile-step-content { 
+                padding: 1rem; 
+                flex-direction: column; /* Stack content vertically */
+                align-items: flex-start;
+            }
+            .mobile-step-content > div:first-child { margin-bottom: 0.25rem; }
+            .mobile-step-content .text-xl { margin-top: 0; }
+        }
+
+        @keyframes pulse-border {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <header class="lto-blue shadow-2xl">
+        <div class="max-w-4xl mx-auto py-4 px-4 sm:px-6 lg:px-8">
+            <h1 class="text-3xl font-extrabold text-white tracking-wider text-center mobile-title">LTO Public Queue Tracker</h1>
+            <p class="text-sm text-white text-center opacity-70">Check your document status in real-time.</p>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto py-12 px-4 sm:px-6 lg:px-8">
+        
+        <div class="bg-white p-6 md:p-10 rounded-xl shadow-2xl mb-10">
+            <h2 class="text-2xl font-bold mb-4 text-gray-800">Enter Your Queue Ticket Number</h2>
+            <div class="flex flex-col sm:flex-row gap-4 items-end">
+                <div class="flex-grow w-full">
+                    <label for="queue-number-input" class="block text-sm font-medium text-gray-700 mb-1">Queue Number (e.g., R-001)</label>
+                    <input type="text" id="queue-number-input" placeholder="Type your ticket number here" 
+                           class="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg uppercase"
+                           onkeypress="if(event.key === 'Enter') checkStatus()">
+                </div>
+                <button onclick="checkStatus()" class="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white font-black py-3 px-8 rounded-lg transition duration-200 shadow-lg whitespace-nowrap">
+                    🔍 Track Status
+                </button>
+            </div>
+            <p id="error-message" class="text-red-500 text-sm mt-3 hidden" role="alert"></p>
+        </div>
+
+        <div id="status-display" class="hidden">
+            <div class="bg-white p-6 md:p-8 rounded-xl shadow-2xl border-t-8 border-blue-600">
+                
+                <div class="flex justify-between items-center mb-6 border-b pb-4">
+                    <h3 class="text-xl font-extrabold text-gray-700">Ticket: <span id="ticket-number" class="text-3xl mobile-ticket-number lto-text-blue ml-2" aria-live="polite"></span></h3>
+                    <p class="text-lg font-bold text-gray-600">Window: <span id="current-window" class="text-blue-700 mobile-window-info">N/A</span></p>
+                </div>
+                
+                <div id="status-message-box" class="p-4 rounded-lg text-center mb-6">
+                    <p id="status-label" class="text-xl font-bold mobile-status-label" aria-live="assertive"></p>
+                </div>
+
+                <div id="progress-steps" class="space-y-4">
+                    </div>
+            </div>
+        </div>
+
+    </main>
+
+
+    <script type="module">
+        // =========================================================
+        // SCRIPT: public.html (Public Status Display) - SYNCHRONIZED AND ACCESSIBLE
+        // =========================================================
+
+        // NOTE: You must provide your actual firebase-config.js file for this to work.
+        import { firebaseConfig, appId } from './firebase-config.js'; 
+        
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, query, onSnapshot, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        let db;
+        const COLLECTION_NAME = 'ltoQueue';
+        let lastCalledWindow = null; 
+
+        // SYNCHRONIZED STATUS FLOW
+        const STATUS_FLOW = [
+            { name: 'Initial Submission', color: 'red', statusType: 'initial', text: 'Documents are being reviewed and verified.' },
+            { name: 'Processing', color: 'orange', statusType: 'initial', text: 'Internal document processing and encoding.' },
+            { name: 'Waiting for Cashier', color: 'indigo', statusType: 'main', text: 'Awaiting call to the Cashier Window for payment.' },
+            { name: 'Payment', color: 'teal', statusType: 'main', text: 'Payment is currently being processed at the Cashier.' },
+            { name: 'Exam Hold (Biometrics)', color: 'yellow', statusType: 'hold', text: 'On hold: Awaiting Biometrics or Exam completion/results. Status will update once passed.' },
+            { name: 'Waiting for Release', color: 'blue', statusType: 'main', text: 'Payment is complete. Awaiting call to the Release Window.' },
+            { name: 'Done', color: 'green', statusType: 'main', text: 'Processing complete. Documents released/archived.' },
+        ];
+
+        function initFirebase() {
+            if (!firebaseConfig.apiKey) {
+                console.error("FIREBASE ERROR: apiKey is missing. Cannot initialize Firebase.");
+                return;
+            }
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+            }
+        }
+
+        // --- Trigger Vibration ---
+        function triggerVibration() {
+            if ("vibrate" in navigator) {
+                navigator.vibrate(1000); 
+                console.log("Device vibrating!");
+            } else {
+                console.log("Vibration API not supported on this device/browser.");
+            }
+        }
+        
+        // --- Core Status Functions ---
+
+        window.checkStatus = function() {
+            if (!db) return;
+
+            const input = document.getElementById('queue-number-input');
+            const queueNumber = input.value.trim().toUpperCase();
+            
+            document.getElementById('status-display').classList.add('hidden');
+            document.getElementById('error-message').classList.add('hidden');
+
+            if (!queueNumber) {
+                document.getElementById('error-message').textContent = 'Please enter a ticket number.';
+                document.getElementById('error-message').classList.remove('hidden');
+                return;
+            }
+            
+            listenForTicketStatus(queueNumber);
+        }
+
+        function listenForTicketStatus(queueNumber) {
+            const queueRef = collection(db, 'artifacts', appId, 'public', 'data', COLLECTION_NAME);
+            
+            const q = query(queueRef, where('queueNumber', '==', queueNumber));
+
+            onSnapshot(q, (snapshot) => {
+                if (snapshot.empty) {
+                    document.getElementById('status-display').classList.add('hidden');
+                    document.getElementById('error-message').textContent = `Ticket number ${queueNumber} not found or has been completed/archived.`;
+                    document.getElementById('error-message').classList.remove('hidden');
+                    lastCalledWindow = null; 
+                    return;
+                }
+
+                const ticket = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
+                renderStatus(ticket);
+
+            }, (error) => {
+                console.error("Error listening to ticket status:", error);
+                document.getElementById('error-message').textContent = 'Error connecting to the system. Please try again.';
+                document.getElementById('error-message').classList.remove('hidden');
+            });
+        }
+
+        function renderStatus(ticket) {
+            const statusDisplay = document.getElementById('status-display');
+            const progressSteps = document.getElementById('progress-steps');
+            const statusMessageBox = document.getElementById('status-message-box');
+            
+            document.getElementById('ticket-number').textContent = ticket.queueNumber;
+            document.getElementById('current-window').textContent = ticket.window || 'Processing Center';
+            statusDisplay.classList.remove('hidden');
+            progressSteps.innerHTML = '';
+            
+            let isPast = true;
+            let currentStatusIndex = STATUS_FLOW.findIndex(s => s.name === ticket.status);
+
+            const currentlyCalled = ticket.calledWindow;
+
+            // VIBRATION LOGIC
+            if (currentlyCalled && currentlyCalled !== lastCalledWindow) {
+                triggerVibration();
+            }
+            lastCalledWindow = currentlyCalled;
+            // END VIBRATION LOGIC
+
+
+            STATUS_FLOW.forEach((step, index) => {
+                let statusClass = 'step-inactive';
+                let checkMark = '⏳';
+                let message = step.text;
+                let highlightClass = '';
+                
+                if (index === currentStatusIndex) {
+                    // Conditional styling for current status: Hold vs Active
+                    statusClass = (step.statusType === 'hold') ? 'step-hold' : 'step-current'; 
+                    checkMark = (step.statusType === 'hold') ? '🟡' : '🚀';
+                    isPast = false;
+                    
+                    // Apply special call highlight
+                    if (ticket.calledWindow) {
+                        highlightClass = 'called-highlight';
+                        
+                        // Use name if they have passed initial screening or are in release stage
+                        const nameOrNumber = (ticket.hasTakenExam || (ticket.status === 'Waiting for Release')) ? (ticket.customerName || 'Customer') : `Number ${ticket.queueNumber}`;
+                        message = `🚨 **IT'S YOUR TURN!** ${nameOrNumber}, please proceed to **${ticket.calledWindow.toUpperCase()}** immediately.`;
+                    }
+                } else if (isPast) {
+                    statusClass = 'step-done';
+                    checkMark = '✅';
+                }
+                
+                // Set the status message box
+                if (index === currentStatusIndex) {
+                    const color = (step.statusType === 'hold') ? 'yellow' : step.color;
+                    statusMessageBox.className = `p-4 rounded-lg text-center mb-6 border-l-8 border-${color}-600 ${highlightClass}`;
+                    statusMessageBox.style.backgroundColor = ticket.calledWindow ? '#fee2e2' : (step.statusType === 'hold' ? '#fef3c7' : '#dbeafe'); 
+                    document.getElementById('status-label').textContent = `STATUS: ${step.name.toUpperCase()}`;
+                    document.getElementById('status-label').style.color = ticket.calledWindow ? '#b91c1c' : (step.statusType === 'hold' ? '#b45309' : '#1e40af'); 
+                }
+
+                progressSteps.innerHTML += `
+                    <div class="flex items-start space-x-3 p-3 rounded-lg border-2 ${statusClass} mobile-step-content" role="status">
+                        <div class="text-xl mt-0.5">${checkMark}</div>
+                        <div>
+                            <p class="font-bold text-base">${step.name}</p>
+                            <p class="text-sm">${message}</p>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        initFirebase();
+    </script>
+</body>
+</html>
